@@ -1,0 +1,651 @@
+// Local Taxi Service — database schema
+// See DATABASE_SCHEMA.md for a narrative description of every model.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────────── Enums ─────────────────────────────
+
+enum JourneyType {
+  LOCAL
+  ONE_WAY
+  ROUND_TRIP
+  AIRPORT_TRANSFER
+  RAILWAY_TRANSFER
+  OUTSTATION
+  NEPAL_TRAVEL
+}
+
+enum EnquiryStatus {
+  NEW
+  CONTACTED
+  QUOTATION_SENT
+  FOLLOW_UP
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+}
+
+enum QuotationStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  DECLINED
+  CANCELLED
+}
+
+enum BookingStatus {
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum LocationKind {
+  CITY
+  PILGRIMAGE
+  HILL_STATION
+  HERITAGE
+  BORDER_TOWN
+  TRANSIT_HUB
+}
+
+enum VehicleGroup {
+  CAR
+  PREMIUM
+  VAN
+  BUS
+}
+
+enum BodyStyle {
+  HATCHBACK
+  SEDAN
+  SUV
+  MUV
+  VAN
+  MINIBUS
+  BUS
+}
+
+enum AcType {
+  AC
+  NON_AC
+  BOTH
+}
+
+enum PricingType {
+  PER_KM
+  FIXED
+}
+
+enum FaqScope {
+  GLOBAL
+  CITY
+  ROUTE
+  SERVICE
+  NEPAL
+}
+
+enum AdminRole {
+  OWNER
+  STAFF
+}
+
+// ─────────────────────────── Geography ───────────────────────────
+
+model Country {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  code      String   @unique // ISO 3166-1 alpha-2, e.g. IN, NP
+  slug      String   @unique
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  states    State[]
+  cities    City[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model State {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  countryId String
+  country   Country  @relation(fields: [countryId], references: [id], onDelete: Restrict)
+  cities    City[]
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([countryId, name])
+}
+
+/// Every pickup/drop location: Indian cities, Nepal destinations, pilgrimage
+/// towns, border crossings. A city page is indexable only once it has
+/// unique editorial content (see `intro`), which prevents doorway pages.
+model City {
+  id              String           @id @default(cuid())
+  name            String
+  slug            String           @unique
+  /// Alternative names used for search, e.g. "Allahabad" for Prayagraj.
+  aliases         String[]         @default([])
+  kind            LocationKind     @default(CITY)
+  countryId       String
+  country         Country          @relation(fields: [countryId], references: [id], onDelete: Restrict)
+  stateId         String?
+  state           State?           @relation(fields: [stateId], references: [id], onDelete: SetNull)
+  /// When set, this record is an alias page that should redirect to another city (e.g. Gurgaon → Gurugram).
+  canonicalCityId String?
+  canonicalCity   City?            @relation("CityCanonical", fields: [canonicalCityId], references: [id], onDelete: SetNull)
+  aliasCities     City[]           @relation("CityCanonical")
+  isActive        Boolean          @default(true)
+  isFeatured      Boolean          @default(false)
+  isNepalGateway  Boolean          @default(false)
+  // Editorial content
+  tagline         String?
+  intro           String?          @db.Text
+  localServices   String?          @db.Text
+  travelTips      String[]         @default([])
+  attractions     String[]         @default([])
+  imageUrl        String?
+  imageAlt        String?
+  latitude        Float?
+  longitude       Float?
+  // SEO
+  seoTitle        String?
+  seoDescription  String?
+  sortOrder       Int              @default(0)
+  airports        Airport[]
+  railwayStations RailwayStation[]
+  routesFrom      Route[]          @relation("RouteFrom")
+  routesTo        Route[]          @relation("RouteTo")
+  faqs            Faq[]
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@index([countryId, isActive])
+  @@index([isFeatured])
+}
+
+model Airport {
+  id                   String   @id @default(cuid())
+  name                 String
+  iataCode             String?  @unique
+  cityId               String
+  city                 City     @relation(fields: [cityId], references: [id], onDelete: Cascade)
+  distanceFromCenterKm Float?
+  notes                String?
+  isActive             Boolean  @default(true)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+}
+
+model RailwayStation {
+  id        String   @id @default(cuid())
+  name      String
+  code      String?  @unique
+  cityId    String
+  city      City     @relation(fields: [cityId], references: [id], onDelete: Cascade)
+  notes     String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Route {
+  id             String       @id @default(cuid())
+  slug           String       @unique
+  fromCityId     String
+  fromCity       City         @relation("RouteFrom", fields: [fromCityId], references: [id], onDelete: Cascade)
+  toCityId       String
+  toCity         City         @relation("RouteTo", fields: [toCityId], references: [id], onDelete: Cascade)
+  /// Approximate road distance; always displayed as approximate.
+  distanceKm     Int?
+  durationText   String?
+  isCrossBorder  Boolean      @default(false)
+  borderCrossing String?
+  summary        String?      @db.Text
+  description    String?      @db.Text
+  highlights     String[]     @default([])
+  isPopular      Boolean      @default(false)
+  isActive       Boolean      @default(true)
+  sortOrder      Int          @default(0)
+  seoTitle       String?
+  seoDescription String?
+  prices         RoutePrice[]
+  faqs           Faq[]
+  enquiries      Enquiry[]
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([fromCityId, toCityId])
+  @@index([isPopular, isActive])
+}
+
+/// A tariff line. `routeId = null` means a general tariff for the vehicle
+/// category (e.g. local or per-km outstation rates). Prices are shown on the
+/// website only when `isVerified` and `isActive` are both true.
+model RoutePrice {
+  id                    String          @id @default(cuid())
+  label                 String?
+  routeId               String?
+  route                 Route?          @relation(fields: [routeId], references: [id], onDelete: Cascade)
+  vehicleCategoryId     String
+  vehicleCategory       VehicleCategory @relation(fields: [vehicleCategoryId], references: [id], onDelete: Cascade)
+  journeyType           JourneyType?
+  pricingType           PricingType     @default(FIXED)
+  fixedFare             Decimal?        @db.Decimal(10, 2)
+  perKmRate             Decimal?        @db.Decimal(8, 2)
+  minKmPerDay           Int?
+  driverAllowancePerDay Decimal?        @db.Decimal(8, 2)
+  tollIncluded          Boolean         @default(false)
+  tollCharges           Decimal?        @db.Decimal(8, 2)
+  parkingIncluded       Boolean         @default(false)
+  parkingCharges        Decimal?        @db.Decimal(8, 2)
+  stateTaxIncluded      Boolean         @default(false)
+  stateTaxCharges       Decimal?        @db.Decimal(8, 2)
+  crossBorderCharges    Decimal?        @db.Decimal(10, 2)
+  currency              String          @default("INR")
+  notes                 String?
+  isVerified            Boolean         @default(false)
+  isActive              Boolean         @default(true)
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+
+  @@index([routeId])
+  @@index([vehicleCategoryId])
+}
+
+// ─────────────────────────── Fleet ───────────────────────────
+
+model VehicleCategory {
+  id                String             @id @default(cuid())
+  name              String
+  slug              String             @unique
+  group             VehicleGroup       @default(CAR)
+  bodyStyle         BodyStyle          @default(SEDAN)
+  seatsMin          Int?
+  seatsMax          Int
+  luggageBags       Int?
+  acType            AcType             @default(AC)
+  features          String[]           @default([])
+  exampleModels     String[]           @default([])
+  shortDescription  String?
+  description       String?            @db.Text
+  idealFor          String[]           @default([])
+  imageUrl          String?
+  imageAlt          String?
+  /// Optional public "starting from" price. Shown only when `priceVerified` is true.
+  startingPrice     Decimal?           @db.Decimal(10, 2)
+  priceUnit         String? // e.g. "per km", "per day"
+  priceVerified     Boolean            @default(false)
+  isActive          Boolean            @default(true)
+  isFeatured        Boolean            @default(false)
+  sortOrder         Int                @default(0)
+  seoTitle          String?
+  seoDescription    String?
+  vehicles          Vehicle[]
+  prices            RoutePrice[]
+  quotationVehicles QuotationVehicle[]
+  enquiries         Enquiry[]
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+}
+
+/// An actual vehicle in the business's fleet (or a partner vehicle).
+model Vehicle {
+  id                  String          @id @default(cuid())
+  name                String // e.g. "Toyota Innova Crysta"
+  registrationNo      String?         @unique
+  categoryId          String
+  category            VehicleCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  seats               Int
+  luggageBags         Int?
+  acType              AcType          @default(AC)
+  features            String[]        @default([])
+  imageUrl            String?
+  imageAlt            String?
+  modelYear           Int?
+  nepalPermitEligible Boolean         @default(false)
+  isActive            Boolean         @default(true)
+  showOnWebsite       Boolean         @default(true)
+  notes               String?
+  bookings            Booking[]
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+}
+
+// ─────────────────────────── Content ───────────────────────────
+
+model Service {
+  id               String       @id @default(cuid())
+  slug             String       @unique
+  title            String
+  icon             String       @default("car")
+  shortDescription String
+  body             String?      @db.Text
+  benefits         String[]     @default([])
+  journeyType      JourneyType?
+  isActive         Boolean      @default(true)
+  isFeatured       Boolean      @default(false)
+  sortOrder        Int          @default(0)
+  seoTitle         String?
+  seoDescription   String?
+  faqs             Faq[]
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+}
+
+/// Only genuine reviews: `isPublished` must be set by an admin after verification.
+model Testimonial {
+  id          String   @id @default(cuid())
+  name        String
+  location    String?
+  content     String   @db.Text
+  rating      Int?
+  source      String? // e.g. "Google review", "WhatsApp feedback"
+  sourceUrl   String?
+  travelRoute String?
+  isPublished Boolean  @default(false)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Faq {
+  id        String   @id @default(cuid())
+  question  String
+  answer    String   @db.Text
+  scope     FaqScope @default(GLOBAL)
+  cityId    String?
+  city      City?    @relation(fields: [cityId], references: [id], onDelete: Cascade)
+  routeId   String?
+  route     Route?   @relation(fields: [routeId], references: [id], onDelete: Cascade)
+  serviceId String?
+  service   Service? @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([scope, isActive])
+}
+
+/// Editable long-form pages (privacy, terms, cancellation, about).
+model ContentPage {
+  id             String   @id @default(cuid())
+  slug           String   @unique
+  title          String
+  body           String   @db.Text
+  seoTitle       String?
+  seoDescription String?
+  isPublished    Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+/// Per-path SEO overrides for static pages (home, fleet, services index…).
+model SeoEntry {
+  id          String   @id @default(cuid())
+  path        String   @unique
+  title       String?
+  description String?
+  ogImageUrl  String?
+  noIndex     Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+/// Singleton row (id = "default") holding business details and homepage copy.
+model SiteSettings {
+  id                      String   @id @default("default")
+  businessName            String   @default("Local Taxi Service")
+  legalName               String?
+  phone                   String   @default("")
+  phoneDisplay            String?
+  whatsapp                String   @default("")
+  email                   String?
+  notificationEmail       String?
+  addressLine             String?
+  city                    String?
+  state                   String?
+  postalCode              String?
+  country                 String   @default("IN")
+  latitude                Float?
+  longitude               Float?
+  openingHours            String?
+  announcement            String?
+  heroEyebrow             String?
+  heroHeadline            String   @default("Your Journey, Our Responsibility.")
+  heroSubtext             String   @default("Book reliable local taxis, outstation cabs, luxury cars, Tempo Travellers, Force Urbania and buses across India and Nepal.")
+  heroImageUrl            String?
+  heroImageAlt            String?
+  aboutText               String?  @db.Text
+  nepalHeadline           String   @default("Explore Nepal Comfortably. Travel Without Worries.")
+  nepalIntro              String?  @db.Text
+  nepalAdvisory           String?  @db.Text
+  facebookUrl             String?
+  instagramUrl            String?
+  youtubeUrl              String?
+  xUrl                    String?
+  linkedinUrl             String?
+  googleBusinessUrl       String?
+  defaultSeoTitle         String?
+  defaultSeoDescription   String?
+  ogImageUrl              String?
+  /// Publish LocalBusiness schema only once address & phone are verified.
+  showLocalBusinessSchema Boolean  @default(false)
+  // Quotations
+  gstin                   String?
+  quotationValidityDays   Int      @default(7)
+  quotationTerms          String?  @db.Text
+  paymentInstructions     String?  @db.Text
+  updatedAt               DateTime @updatedAt
+}
+
+// ─────────────────────────── Enquiries & bookings ───────────────────────────
+
+model Customer {
+  id         String      @id @default(cuid())
+  name       String
+  mobile     String      @unique
+  whatsapp   String?
+  email      String?
+  notes      String?     @db.Text
+  enquiries  Enquiry[]
+  bookings   Booking[]
+  quotations Quotation[]
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+}
+
+model Enquiry {
+  id                  String             @id @default(cuid())
+  reference           String             @unique
+  customerId          String
+  customer            Customer           @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  name                String
+  mobile              String
+  whatsapp            String?
+  email               String?
+  pickupLocation      String
+  dropLocation        String?
+  journeyType         JourneyType
+  pickupDate          DateTime           @db.Date
+  pickupTime          String?
+  returnDate          DateTime?          @db.Date
+  passengers          Int                @default(1)
+  vehicleCategoryId   String?
+  vehicleCategory     VehicleCategory?   @relation(fields: [vehicleCategoryId], references: [id], onDelete: SetNull)
+  vehiclePreference   String?
+  routeId             String?
+  route               Route?             @relation(fields: [routeId], references: [id], onDelete: SetNull)
+  specialRequirements String?            @db.Text
+  status              EnquiryStatus      @default(NEW)
+  quotedAmount        Decimal?           @db.Decimal(10, 2)
+  followUpAt          DateTime?
+  adminNotes          String?            @db.Text
+  sourcePath          String?
+  utmSource           String?
+  utmMedium           String?
+  utmCampaign         String?
+  consentToContact    Boolean            @default(true)
+  notifiedAt          DateTime?
+  statusLogs          EnquiryStatusLog[]
+  booking             Booking?
+  quotations          Quotation[]
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  @@index([status, createdAt])
+  @@index([createdAt])
+}
+
+model EnquiryStatusLog {
+  id         String         @id @default(cuid())
+  enquiryId  String
+  enquiry    Enquiry        @relation(fields: [enquiryId], references: [id], onDelete: Cascade)
+  fromStatus EnquiryStatus?
+  toStatus   EnquiryStatus
+  note       String?
+  changedBy  String?
+  createdAt  DateTime       @default(now())
+
+  @@index([enquiryId])
+}
+
+/// Created from an enquiry once the business has confirmed availability.
+model Booking {
+  id             String        @id @default(cuid())
+  reference      String        @unique
+  enquiryId      String?       @unique
+  enquiry        Enquiry?      @relation(fields: [enquiryId], references: [id], onDelete: SetNull)
+  customerId     String
+  customer       Customer      @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  vehicleId      String?
+  vehicle        Vehicle?      @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  pickupLocation String
+  dropLocation   String?
+  pickupAt       DateTime
+  returnDate     DateTime?     @db.Date
+  driverName     String?
+  driverPhone    String?
+  agreedFare     Decimal?      @db.Decimal(10, 2)
+  advancePaid    Decimal?      @db.Decimal(10, 2)
+  status         BookingStatus @default(SCHEDULED)
+  notes          String?       @db.Text
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@index([pickupAt])
+}
+
+model AdminUser {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  name         String
+  passwordHash String
+  role         AdminRole @default(STAFF)
+  isActive     Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+// ─────────────────────────── Quotations ───────────────────────────
+
+/// A priced offer sent to a customer, usually created from an enquiry.
+/// Trip and customer details are copied in (a snapshot), so later edits to the
+/// enquiry never change a quotation the customer has already seen.
+/// `token` is the unguessable part of the public link /q/{token}.
+model Quotation {
+  id             String             @id @default(cuid())
+  number         String             @unique // e.g. QT-2612-0001
+  token          String             @unique
+  status         QuotationStatus    @default(DRAFT)
+  enquiryId      String?
+  enquiry        Enquiry?           @relation(fields: [enquiryId], references: [id], onDelete: SetNull)
+  customerId     String
+  customer       Customer           @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  // Customer snapshot
+  customerName   String
+  customerMobile String
+  customerEmail  String?
+  // Trip snapshot
+  journeyType    JourneyType
+  pickupLocation String
+  dropLocation   String?
+  pickupDate     DateTime           @db.Date
+  pickupTime     String?
+  returnDate     DateTime?          @db.Date
+  passengers     Int                @default(1)
+  /// Short summary of the vehicles, e.g. "2 × SUV, 1 × Tempo Traveller" (for lists and the trip line).
+  vehicleName    String?
+  /// The vehicles offered, each with a quantity and a snapshot of its photo and specs.
+  vehicles       QuotationVehicle[]
+  itinerary      String?            @db.Text
+  // Money (all amounts are computed on the server)
+  items          QuotationItem[]
+  currency       String             @default("INR")
+  subtotal       Decimal            @db.Decimal(10, 2)
+  discount       Decimal            @default(0) @db.Decimal(10, 2)
+  taxLabel       String?
+  taxRate        Decimal            @default(0) @db.Decimal(5, 2)
+  taxAmount      Decimal            @default(0) @db.Decimal(10, 2)
+  total          Decimal            @db.Decimal(10, 2)
+  advanceAmount  Decimal?           @db.Decimal(10, 2)
+  // Wording
+  inclusions     String[]           @default([])
+  exclusions     String[]           @default([])
+  notes          String?            @db.Text
+  terms          String?            @db.Text
+  validUntil     DateTime           @db.Date
+  // Tracking
+  sentAt         DateTime?
+  viewedAt       DateTime?
+  respondedAt    DateTime?
+  responseNote   String?
+  createdBy      String?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  @@index([status, createdAt])
+  @@index([enquiryId])
+}
+
+/// One vehicle type on a quotation (e.g. 2 × Innova Crysta). Photo and specs are copied in
+/// when the quotation is saved, so later fleet edits never change what the customer saw.
+model QuotationVehicle {
+  id                  String           @id @default(cuid())
+  quotationId         String
+  quotation           Quotation        @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  vehicleCategoryId   String?
+  vehicleCategory     VehicleCategory? @relation(fields: [vehicleCategoryId], references: [id], onDelete: SetNull)
+  name                String
+  quantity            Int              @default(1)
+  imageUrl            String?
+  /// True when the photo is a representative stock image, not the actual vehicle.
+  imageRepresentative Boolean          @default(false)
+  features            String[]         @default([])
+  sortOrder           Int              @default(0)
+
+  @@index([quotationId])
+}
+
+model QuotationItem {
+  id          String    @id @default(cuid())
+  quotationId String
+  quotation   Quotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  description String
+  quantity    Decimal   @default(1) @db.Decimal(10, 2)
+  unit        String?
+  rate        Decimal   @db.Decimal(10, 2)
+  amount      Decimal   @db.Decimal(10, 2)
+  sortOrder   Int       @default(0)
+}
